@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-24.04, macos-latest]  # 24.04 still offers Python 3.8 and 3.9
         python-version: ["3.8", "3.9", "3.12", "3.14"]
     steps:
       - uses: actions/checkout@v7
