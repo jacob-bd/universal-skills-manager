@@ -16,6 +16,7 @@ from sync_skills import (
     extract_frontmatter,
     is_payload_file,
     file_hash,
+    find_codex_duplicates,
     format_human,
     format_json,
     inventory_tool,
@@ -91,7 +92,7 @@ def test_file_hash_consistent(tmp_path):
     h1 = file_hash(f)
     h2 = file_hash(f)
     assert h1 == h2
-    assert len(h1) == 32  # MD5 hex length
+    assert len(h1) == 64  # SHA-256 hex length
 
 
 def test_file_hash_differs_on_content(tmp_path):
@@ -274,33 +275,59 @@ def test_detect_tools_ignores_missing(tmp_path):
     assert detected == []
 
 
-def test_codex_reads_codex_home_not_agents(tmp_path):
-    """Codex uses $CODEX_HOME/skills; Gemini CLI keeps ~/.agents/skills."""
-    make_tool_dir(tmp_path, ".agents/skills")
-    make_tool_dir(tmp_path, ".codex/skills")
-
-    by_id = {t["id"]: t for t in detect_tools(home=tmp_path)}
-
-    assert by_id["gemini-cli"]["path"] == tmp_path / ".agents/skills"
-    assert by_id["codex"]["path"] == tmp_path / ".codex/skills"
+def test_codex_and_gemini_share_one_target():
+    """Codex reads ~/.agents/skills, so a second Codex target would create duplicates."""
+    paths = [t["user_path"] for t in TOOLS]
+    assert len(paths) == len(set(paths))
+    assert "~/.codex/skills" not in paths
+    assert {t["id"]: t for t in TOOLS}["gemini-cli"]["name"] == "Gemini CLI / Codex"
 
 
-def test_codex_not_detected_from_agents_only(tmp_path):
-    """A ~/.agents/skills directory must not make Codex look installed."""
-    make_tool_dir(tmp_path, ".agents/skills")
-
-    ids = [t["id"] for t in detect_tools(home=tmp_path)]
-
-    assert "gemini-cli" in ids
-    assert "codex" not in ids
+def _put(base, name, body="same"):
+    d = base / name
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: d\n---\n{body}\n", encoding="utf-8")
+    return d
 
 
-def test_tool_registry_keeps_codex_separate():
-    """The registry must not merge Gemini CLI and Codex onto one path."""
-    by_id = {t["id"]: t for t in TOOLS}
+def test_find_codex_duplicates(tmp_path):
+    old, new = tmp_path / ".codex/skills", tmp_path / ".agents/skills"
+    _put(old, "same"), _put(new, "same")
+    _put(old, "edited", "old"), _put(new, "edited", "new")
+    _put(old, "codex-only"), _put(new, "agents-only")
+    (old / ".system").mkdir()
+    found = {d["skill"]: d["identical"] for d in find_codex_duplicates(home=tmp_path)}
+    assert found == {"same": True, "edited": False}
 
-    assert by_id["gemini-cli"]["user_path"] == "~/.agents/skills"
-    assert by_id["codex"]["user_path"] == "~/.codex/skills"
+
+def test_no_codex_duplicates_when_folders_are_linked(tmp_path):
+    _put(tmp_path / ".agents/skills", "one")
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/skills").symlink_to(tmp_path / ".agents/skills")
+    assert find_codex_duplicates(home=tmp_path) == []
+
+
+def test_integrity_reports_changes_after_install(tmp_path):
+    skills = tmp_path / ".claude/skills"
+    d = _put(skills, "one")
+    entry = {"id": "claude-code", "name": "Claude Code", "scope": "user", "path": skills}
+    assert inventory_tool(entry)["one"]["integrity"] == "untracked"
+    (skills / "skills.lock.json").write_text(
+        json.dumps({"skills": {"one": {"files": directory_file_hashes(d)}}}), encoding="utf-8")
+    assert inventory_tool(entry)["one"]["integrity"] == "ok"
+    (d / "config.json").write_text("{}", encoding="utf-8")  # user settings are not tampering
+    assert inventory_tool(entry)["one"]["integrity"] == "ok"
+    (d / "extra.py").write_text("x", encoding="utf-8")
+    assert inventory_tool(entry)["one"]["integrity"] == "modified"
+
+
+def test_tool_specific_fields_do_not_cause_drift(tmp_path):
+    plain, alef = _put(tmp_path / "a", "s"), _put(tmp_path / "b", "s")
+    text = (alef / "SKILL.md").read_text(encoding="utf-8")
+    (alef / "SKILL.md").write_text(text.replace("description: d\n", "description: d\ntype: tool\nstatus: approved\n"),
+                                   encoding="utf-8")
+    hashes = [inventory_tool({"path": d.parent})["s"]["hash"] for d in (plain, alef)]
+    assert hashes[0] == hashes[1]
 
 
 def test_detect_tools_project_scope(tmp_path):

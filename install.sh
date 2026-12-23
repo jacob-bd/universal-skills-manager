@@ -102,7 +102,7 @@ Options:
                     (skips auto-detection)
                      Valid: claude,gemini,antigravity,antigravity-cli,opencode,openclaw,
                             alef-agent,codex,goose,roo,cursor,cline,hermes
-                    (gemini uses ~/.agents/skills/; codex uses ~/.codex/skills/)
+                    (gemini and codex share ~/.agents/skills/)
 
 Examples:
   sh install.sh                        # Auto-detect and install
@@ -166,8 +166,7 @@ detect_tools() {
     echo ""
 
     check_tool "Claude Code"        "$HOME/.claude"             "$HOME/.claude/skills"
-    check_tool_gemini
-    check_tool_codex
+    check_tool_gemini_codex
     check_tool "Antigravity"        "$HOME/.gemini/antigravity"      "$HOME/.gemini/antigravity/skills"
     check_tool "Antigravity CLI"    "$HOME/.gemini/antigravity-cli"  "$HOME/.gemini/antigravity-cli/skills"
     check_tool "OpenCode"           "$HOME/.config/opencode"    "$HOME/.config/opencode/skills"
@@ -204,25 +203,15 @@ check_tool() {
     fi
 }
 
-check_tool_gemini() {
-    # Gemini CLI (v0.30+) reads ~/.agents/skills/ (and ~/.gemini/skills/, with
-    # .agents/ taking precedence).
-    if [ -d "$HOME/.gemini" ] || [ -d "$HOME/.agents" ]; then
-        DETECTED_TOOLS="${DETECTED_TOOLS}Gemini CLI|${HOME}/.agents/skills
+check_tool_gemini_codex() {
+    # Gemini CLI (v0.30+) and OpenAI Codex both read ~/.agents/skills/.
+    # Codex also reads its older $CODEX_HOME/skills folder, so installing to
+    # both would make every skill show up twice.
+    if [ -d "$HOME/.gemini" ] || [ -d "$HOME/.agents" ] || [ -d "${CODEX_HOME:-$HOME/.codex}" ]; then
+        DETECTED_TOOLS="${DETECTED_TOOLS}Gemini CLI / Codex|${HOME}/.agents/skills
 "
         DETECTED_COUNT=$((DETECTED_COUNT + 1))
-        success "Found: Gemini CLI"
-    fi
-}
-
-check_tool_codex() {
-    # OpenAI Codex reads $CODEX_HOME/skills, default ~/.codex/skills.
-    # It does NOT read ~/.agents/skills.
-    if [ -d "$HOME/.codex" ]; then
-        DETECTED_TOOLS="${DETECTED_TOOLS}OpenAI Codex|${CODEX_HOME:-$HOME/.codex}/skills
-"
-        DETECTED_COUNT=$((DETECTED_COUNT + 1))
-        success "Found: OpenAI Codex"
+        success "Found: Gemini CLI / Codex"
     fi
 }
 
@@ -260,13 +249,13 @@ filter_tools() {
     for short_name in "$@"; do
         case "$short_name" in
             claude)       match="Claude Code" ;;
-            gemini)       match="Gemini CLI" ;;
+            gemini)       match="Gemini CLI / Codex" ;;
             antigravity)     match="Antigravity" ;;
             antigravity-cli) match="Antigravity CLI" ;;
             opencode)     match="OpenCode" ;;
             openclaw)     match="OpenClaw" ;;
             alef-agent)   match="Alef Agent" ;;
-            codex)        match="OpenAI Codex" ;;
+            codex)        match="Gemini CLI / Codex" ;;
             goose)        match="block/goose" ;;
             roo)          match="Roo Code" ;;
             cursor)       match="Cursor" ;;
@@ -286,6 +275,8 @@ filter_tools() {
             [ -z "$entry" ] && continue
             entry_name=$(echo "$entry" | cut -d'|' -f1)
             if [ "$entry_name" = "$match" ]; then
+                # gemini and codex are one target: do not install it twice
+                case "$FILTERED" in *"${entry}"*) continue ;; esac
                 FILTERED="${FILTERED}${entry}
 "
                 FILTERED_COUNT=$((FILTERED_COUNT + 1))
@@ -336,7 +327,7 @@ download_repo() {
     SKILL_VERSION=""
     CHANGELOG_FILE="$(dirname "$SKILL_SOURCE")/CHANGELOG.md"
     if [ -f "$CHANGELOG_FILE" ]; then
-        SKILL_VERSION=$(grep -m1 '## \[' "$CHANGELOG_FILE" | sed 's/## \[\(.*\)\].*/\1/')
+        SKILL_VERSION=$(grep -m1 '^## \[[0-9]' "$CHANGELOG_FILE" | sed 's/## \[\(.*\)\].*/\1/')
     fi
 
     success "Downloaded successfully"
@@ -425,6 +416,26 @@ install_to_tools() {
         fi
     done
     IFS="$OLD_IFS"
+}
+
+# v1.14.2 also put this skill in Codex's older folder, where Codex now lists it
+# a second time. Remove only our own copy, and only once the new one is in place.
+remove_old_codex_copy() {
+    old_copy="${CODEX_HOME:-$HOME/.codex}/skills/${SKILL_FOLDER}"
+    new_copy="$HOME/.agents/skills/${SKILL_FOLDER}"
+    if [ ! -f "$old_copy/SKILL.md" ] || [ -L "$old_copy" ] || [ ! -f "$new_copy/SKILL.md" ]; then
+        return 0
+    fi
+    # Skip if both paths lead to the same folder
+    if [ "$(cd "$old_copy" && pwd -P)" = "$(cd "$new_copy" && pwd -P)" ]; then
+        return 0
+    fi
+    # Keep an API key that was only saved in the old copy
+    if grep -q 'sk_live_skillsmp_' "$old_copy/config.json" 2>/dev/null &&
+        ! grep -q 'sk_live_skillsmp_' "$new_copy/config.json" 2>/dev/null; then
+        cp "$old_copy/config.json" "$new_copy/config.json" || return 0
+    fi
+    rm -rf "$old_copy" && info "Removed duplicate copy: $old_copy"
 }
 
 # =============================================================================
@@ -571,6 +582,7 @@ main() {
     filter_tools
     download_repo
     install_to_tools
+    remove_old_codex_copy
     check_api_key
     show_summary
 }

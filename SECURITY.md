@@ -29,62 +29,22 @@ If you discover a security vulnerability in the Universal Skills Manager, please
 
 ## Security Architecture
 
-### Security Scanner (`scan_skill.py` v1.3.0)
+### Security Scanner (`scan_skill.py`)
 
-The scanner runs automatically during skill installation and checks for 30+ threat categories:
+Every skill is scanned before it is installed or copied to another tool. See [Security Scanning](docs/SECURITY_SCANNING.md) for what it checks and its limits.
 
-**Critical detections:**
-- Symlink traversal and path escape attempts
-- Invisible/zero-width Unicode characters hiding instructions
-- Data exfiltration via markdown images with variable interpolation
-- Remote code piped into shell interpreters (`curl | bash`)
-- Unclosed HTML comments suppressing subsequent content
-- ANSI escape injection in terminal output
+- Critical findings block the install. Warnings are shown but do not block.
+- If any part of a skill could not be read (unknown binary, too large, too deep, time limit), the scan is incomplete and the install is blocked too.
+- An exception needs `--accept-risk ID`. The ID is derived from the exact content, so changed content needs a new decision.
+- Reports never contain full secrets, and terminal control codes are removed.
 
-**Warning detections:**
-- Credential file path references (`~/.ssh/`, `~/.aws/`, etc.)
-- Sensitive environment variable references (30+ patterns)
-- Hardcoded secrets (AWS keys, GitHub PATs, Slack tokens, JWTs, private keys)
-- Dangerous command execution patterns (`eval()`, `os.system()`, `subprocess.run()`)
-- External URL fetching that may load untrusted content
-- Prompt injection indicators (instruction overrides, role hijacking, safety bypasses)
-- Homoglyph characters (Cyrillic look-alikes that bypass text matching)
-- Data URIs, JavaScript URIs, and protocol-relative URLs
-- Oversized files (>10MB) that may cause resource exhaustion
-- Supply Chain risks (unpinned dependencies, remote execution via pip, obfuscation, typosquatting)
-- Excessive Agency (unrestricted tools, autonomous high-impact actions, unbounded resources)
-- Output Handling (unvalidated outputs to SQL/shell, cross-context leakage)
-- Memory Poisoning (unvalidated persistence, context stuffing)
-- Rogue Agent behavior (self-modification, persistence mechanisms like cron)
-- Privilege Escalation (sudo/root command usage)
-- Tool Misuse (dangerous parameters like shell=True, --force)
+### Installer (`install_skill.py`)
 
-**Info detections:**
-- Base64/hex/URL-encoded content that may hide payloads
-- LLM delimiter tokens (`<|system|>`, `[INST]`, etc.)
-- Cross-skill escalation attempts
-- Binary or non-UTF-8 files
-- Unreadable files (permission denied)
-- System Prompt Leakage (attempting to print or expose internal instructions)
-- Trigger Abuse (overly broad trigger patterns)
-
-**Scanner defenses:**
-- Symlink protection: triple-layer (`followlinks=False`, `is_symlink()`, `resolve().relative_to()`)
-- TOCTOU mitigation: fd-based file reading with `O_NOFOLLOW`
-- Resource limits: 10MB file size, 1000 file count, 10 directory depth
-- ANSI escape stripping on all output fields
-- Unicode NFC normalization before pattern matching
-- Continuation line joining for multi-line payload detection
-- Finding deduplication to prevent report inflation
-
-### Installer (`install_skill.py` v1.3.0)
-
-- Atomic installation pattern (temp dir, validate, move)
-- Path traversal protection (`sanitize_filename`, `verify_path_containment`)
-- Symlink detection in existing skill directories
-- Root skills directory safety check (prevents overwriting multiple skills)
-- Diff-before-overwrite with user confirmation
-- Manifest tracking (`skills.lock.json`) with SHA-256 content hashes
+- Downloads to a temporary folder. Absolute paths, `..`, and control characters in file names are refused; links are left out
+- HTTPS only. Access tokens are not forwarded to other hosts on redirect
+- A destination that is not a skill folder is never replaced, even with `--force`
+- The previous version is restored if an update fails
+- The commit and a SHA-256 for each file are stored in `skills.lock.json`, so later changes can be noticed. This file sits next to the skills, so it reveals accidental or careless changes, not an attacker who can also edit it
 
 ### Credential Handling
 
@@ -95,9 +55,8 @@ The scanner runs automatically during skill installation and checks for 30+ thre
 
 ## Known Limitations
 
-- The scanner uses denylist-based detection (regex pattern matching). An allowlist approach would provide stronger coverage but is not yet implemented.
-- Homoglyph transliteration covers common Cyrillic-to-Latin substitutions. Other scripts (Greek, Armenian, etc.) are not yet covered.
-- The `sk-` API key pattern (`sk-[a-zA-Z0-9]{20,}`) may produce false positives on legitimate strings with that prefix.
+- The scanner looks for known patterns. A clean result means no known warning signs were found, not that a skill is safe. Carefully worded or non-English instructions can pass.
+- Text inside PDF and Office documents is not read. They produce a warning.
 
 ## Acknowledgments
 

@@ -16,69 +16,50 @@ Detailed technical documentation for the Universal Skills Manager. For a quick o
 
 ## Security Scanning
 
-Skills are automatically scanned for security threats at install time. The scanner (`scan_skill.py`) checks 30+ threat categories:
-
-**Critical:**
-- Symlink traversal and path escape attempts
-- Invisible/zero-width Unicode characters hiding instructions
-- Data exfiltration via markdown images with variable interpolation
-- Remote code piped into shell interpreters (`curl | bash`)
-- Unclosed HTML comments suppressing subsequent content
-
-**Warning:**
-- Credential file references (`~/.ssh/`, `~/.aws/`, etc.) and 30+ sensitive env var patterns
-- Hardcoded secrets (AWS keys, GitHub PATs, Slack tokens, JWTs, private key blocks)
-- Dangerous command execution (`eval()`, `os.system()`, `subprocess.run()`)
-- Prompt injection (instruction overrides, role hijacking, safety bypasses)
-- Homoglyph characters (Cyrillic look-alikes that bypass text-based checks)
-- Data URIs, JavaScript URIs, and protocol-relative URLs
-- Supply Chain risks (unpinned deps, remote execution via pip, obfuscation, typosquatting)
-- Excessive Agency (unrestricted tools, autonomous high-impact actions, unbounded resources)
-- Output Handling (unvalidated outputs to SQL/shell, cross-context leakage)
-- Memory Poisoning (unvalidated persistence, context stuffing)
-- Rogue Agent behavior (self-modification, persistence mechanisms like cron)
-- Privilege Escalation (sudo/root command usage)
-- Tool Misuse (dangerous parameters like shell=True, --force)
-
-**Info:**
-- Encoded content (base64, hex, URL-encoded payloads)
-- LLM delimiter tokens, cross-skill escalation attempts
-- Binary files and unreadable files
-- System Prompt Leakage (attempting to print or expose internal instructions)
-- Trigger Abuse (overly broad trigger patterns)
-
-**Scanner defenses:** Triple-layer symlink protection, fd-based TOCTOU mitigation, 10MB file size limit, ANSI escape stripping, Unicode NFC normalization, continuation line joining for multi-line payloads.
-
-Findings are displayed with severity levels and you choose whether to proceed. See also [Security Scanning Reference](SECURITY_SCANNING.md) and [SECURITY.md](../SECURITY.md).
+Every skill is scanned before it is installed or copied. Critical findings and incomplete scans block the install; warnings are shown. See [Security Scanning Reference](SECURITY_SCANNING.md) and [SECURITY.md](../SECURITY.md).
 
 ---
 
 ## Install Script Usage
 
-The skill includes a Python helper script (`install_skill.py`) for downloading skills from GitHub:
+`install_skill.py` downloads, scans, and installs. It needs only Python 3.8+.
 
 ```bash
-# Preview what would be downloaded (dry-run)
-python3 path/to/install_skill.py \
+# Install to two tools with one download and one scan
+python3 install_skill.py \
   --url "https://github.com/user/repo/tree/main/skill-folder" \
-  --dest "~/.agents/skills/my-skill" \
-  --dry-run
+  --dest ~/.claude/skills/my-skill \
+  --dest ~/.agents/skills/my-skill
 
-# Actually install to your preferred tool
-python3 path/to/install_skill.py \
-  --url "https://github.com/user/repo/tree/main/skill-folder" \
-  --dest "~/.agents/skills/my-skill" \
-  --force
+# From ClawHub (@version is optional)
+python3 install_skill.py --url "clawhub:owner/slug@1.2.0" --dest ~/.claude/skills/slug
+
+# Copy an installed skill to another tool
+python3 install_skill.py --source ~/.claude/skills/my-skill --dest ~/.cursor/skills/my-skill
+
+# Download and scan only
+python3 install_skill.py --url "..." --dest ~/.claude/skills/my-skill --dry-run
 ```
 
-**Script features:**
-- Zero dependencies (Python 3 stdlib only)
-- Atomic install (downloads to temp, validates, then copies to destination)
-- Safety check prevents accidental targeting of root skills directories
-- Compares new vs existing skills before update (shows diff)
-- Validates `.py`, `.sh`, `.json`, `.yaml` files
-- Supports subdirectories and nested files
-- Skip security scan with `--skip-scan` (not recommended)
+| Option | Meaning |
+|--------|---------|
+| `--force` | Replace a different installed version. Still scans |
+| `--accept-risk ID` | Install despite a blocked scan. The ID is printed when an install is blocked and is valid only for that exact content |
+| `--token` | GitHub token for private repositories. Default: `$GITHUB_TOKEN` or `$GH_TOKEN` |
+| `--manifest FILE` | Show what a `skills.lock.json` file records |
+| `--skip-scan` | Do not scan (not recommended) |
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | Installed, or already up to date |
+| 1 | Download failed |
+| 2 | Bad arguments, or not a valid skill |
+| 3 | Could not write to the destination; the previous version is restored |
+| 4 | Destination is not a skill folder; nothing was changed |
+| 5 | Blocked by the security scan; nothing was changed |
+| 6 | A different version exists; re-run with `--force` to replace it |
+
+A user's own `config.json` and `.env` in the destination are kept on update and are not copied to other tools.
 
 ---
 
@@ -105,10 +86,12 @@ python3 path/to/sync_skills.py --verbose
 
 **Script features:**
 - Zero dependencies (Python 3 stdlib only)
-- Detects all 11 supported AI tools by probing for their skills directories
+- Detects all supported AI tools by probing for their skills directories
 - Supports both user-level (global) and project-level (local) scopes
-- Compares directory content using MD5 hashes (not just modification times)
+- Compares directory content using SHA-256 hashes (not just modification times)
 - Reports four statuses: **in sync** (identical hashes), **out of sync** (2 distinct versions, identifies newest by mtime), **conflict** (3+ distinct versions, multi-way divergence), **single-tool only** (informational)
+- Notices skills whose files changed since they were installed
+- Lists skills Codex would show twice; `cleanup_duplicates.py` moves identical copies to a backup folder (`--apply`)
 - Per-file verbose diff: `--verbose` shows which specific files are added/removed/modified between locations
 - File count display for single-tool skills (e.g., `(19 files)`)
 - Exit code 2 when drift detected (enables cron/CI alerting); exit 0 when all in sync
@@ -300,6 +283,7 @@ curl -X GET "https://clawhub.ai/api/v1/skills/{slug}/file?path=SKILL.md" \
     {
       "score": 0.82,
       "slug": "self-improving-agent",
+      "ownerHandle": "username",
       "displayName": "Self-Improving Agent",
       "summary": "An agent that iteratively improves itself...",
       "version": "1.0.0",
@@ -309,7 +293,7 @@ curl -X GET "https://clawhub.ai/api/v1/skills/{slug}/file?path=SKILL.md" \
 }
 ```
 
-**Key Differences:** ClawHub hosts skill files directly (not on GitHub), uses slug-based identifiers, supports semantic/vector search, and includes explicit version numbers. Rate limit: 120 reads/min per IP.
+**Key Differences:** ClawHub hosts skill files directly (not on GitHub), identifies skills by owner and slug, supports semantic/vector search, and includes explicit version numbers. Several publishers can share a slug: add `ownerHandle={owner}` to requests, or the API answers HTTP 409. Rate limits are per IP.
 
 ---
 
