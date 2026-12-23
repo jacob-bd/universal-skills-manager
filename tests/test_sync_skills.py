@@ -17,6 +17,7 @@ from sync_skills import (
     is_payload_file,
     file_hash,
     find_codex_duplicates,
+    find_same_name,
     format_human,
     format_json,
     inventory_tool,
@@ -986,3 +987,15 @@ def test_format_json_includes_file_diff(tmp_path):
     skill = data["skills"][0]
     assert "file_diff" in skill
     assert any("SKILL.md" in diff["modified"] for diff in skill["file_diff"].values())
+
+
+def test_same_skill_under_two_folder_names(tmp_path):
+    a = _put(tmp_path, "tool-cli")
+    b = _put(tmp_path, "tool-cli-skill")
+    _put(tmp_path, "other")
+    (b / "SKILL.md").write_text("---\nname: tool-cli\nversion: \"1.1.1\"\n---\n", encoding="utf-8")
+    (tmp_path / "link").symlink_to(a)  # the same folder twice is not a leftover
+    found = find_same_name([{"name": "T", "scope": "user", "path": tmp_path}])
+    assert [f["name"] for f in found] == ["tool-cli"]
+    assert {Path(f["path"]).name for f in found[0]["folders"]} & {"tool-cli-skill"}
+    assert len(found[0]["folders"]) == 2

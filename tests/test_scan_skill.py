@@ -636,3 +636,14 @@ def test_this_skill_passes_its_own_scan(scanner):
 def test_powershell_download_and_run(scanner, tmp_skill, line):
     tmp_skill.add_file("a.ps1", line)
     assert scanner.scan_path(tmp_skill.base)["summary"]["critical"] >= 1
+
+
+@pytest.mark.parametrize("name,start,complete", [
+    ("click.mp3", b"\xff\xfb\xd0\x44", True),
+    ("click.mp3", b"\x7fELF", False),
+    (".DS_Store", b"\x00\x00\x00\x01Bud1", True),
+    (".DS_Store", b"\x7fELF", False),  # the name alone is not trusted
+])
+def test_harmless_binaries_do_not_block(scanner, tmp_skill, name, start, complete):
+    tmp_skill.add_file(name, "").write_bytes(start + bytes(range(256)) * 4)
+    assert scanner.scan_path(tmp_skill.base)["complete"] is complete

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-22
+
+### Added
+- `sync_skills.py` reports two folders in one tool that hold the same skill under different folder names. A renamed skill could leave its old version behind unnoticed.
+
+### Fixed
+- The scanner no longer blocks normal MP3 files that have no ID3 tag.
+- `.DS_Store` and `Thumbs.db` no longer make a scan incomplete. Files that only use those names are still treated as unknown.
+
 ## [1.15.0] - 2026-12-22
 
 ### Fixed

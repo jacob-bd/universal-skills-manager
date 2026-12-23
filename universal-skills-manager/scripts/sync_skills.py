@@ -33,7 +33,7 @@ if sys.platform == "win32" and not os.environ.get("PYTHONIOENCODING"):
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 # ============================================================================
 # Tool Registry
@@ -563,6 +563,33 @@ def find_codex_duplicates(home: Optional[Path] = None) -> list[dict]:
     return duplicates
 
 
+def find_same_name(detected_tools: list[dict]) -> list[dict]:
+    """
+    Find folders in one tool that hold the same skill under different folder names.
+
+    This happens when a skill's folder is renamed: updates go to the new folder
+    and the old one stays behind.
+    """
+    found = []
+    for tool in detected_tools:
+        by_name = {}
+        try:
+            folders = sorted(tool["path"].iterdir())
+        except OSError:
+            continue
+        for folder in folders:
+            skill_md = folder / "SKILL.md"
+            if folder.name.startswith(".") or not skill_md.is_file():
+                continue
+            fields = extract_frontmatter(skill_md)
+            if fields.get("name"):
+                by_name.setdefault(fields["name"], {})[folder.resolve()] = {
+                    "path": str(folder), "version": fields.get("version")}
+        found += [{"name": name, "tool_name": tool["name"], "scope": tool["scope"], "folders": list(folders.values())}
+                  for name, folders in by_name.items() if len(folders) > 1]
+    return found
+
+
 # ============================================================================
 # Output Formatting
 # ============================================================================
@@ -675,7 +702,7 @@ def format_human(results: list[dict], detected_tools: list[dict], verbose: bool)
     return '\n'.join(lines)
 
 
-def format_notices(results: list[dict], duplicates: list[dict]) -> str:
+def format_notices(results: list[dict], duplicates: list[dict], same_name: Optional[list[dict]] = None) -> str:
     """Extra lines shown only when something needs attention."""
     lines = []
     modified = [loc["path"] for r in results for loc in r["locations"] if loc.get("integrity") == "modified"]
@@ -688,10 +715,17 @@ def format_notices(results: list[dict], duplicates: list[dict]) -> str:
         lines.append(f"\nCodex sees {len(duplicates)} skill(s) twice: in ~/.agents/skills and its older folder "
                      f"({same} identical, {len(duplicates) - same} different).")
         lines.append("  Run cleanup_duplicates.py to review and tidy them up.")
+    if same_name:
+        lines.append(f"\nSame skill in more than one folder ({len(same_name)}):")
+        for item in same_name:
+            lines.append(f"    {item['name']} in {item['tool_name']}:")
+            lines += [f"        {f['path']} (version {f['version'] or 'unknown'})" for f in item["folders"]]
+        lines.append("  Usually a leftover from a renamed skill. Keep the current one.")
     return '\n'.join(lines)
 
 
-def format_json(results: list[dict], detected_tools: list[dict], duplicates: Optional[list[dict]] = None) -> str:
+def format_json(results: list[dict], detected_tools: list[dict], duplicates: Optional[list[dict]] = None,
+                same_name: Optional[list[dict]] = None) -> str:
     """Format results as machine-readable JSON."""
     tool_list = [
         {
@@ -735,6 +769,7 @@ def format_json(results: list[dict], detected_tools: list[dict], duplicates: Opt
         "detected_tools": tool_list,
         "skills": clean_results,
         "codex_duplicates": duplicates or [],
+        "same_name": same_name or [],
         "summary": {
             "total": len(clean_results),
             "in_sync": sum(1 for r in clean_results if r["status"] == "in_sync"),
@@ -808,12 +843,14 @@ def main() -> None:
     results = compare_inventory(inventory)
 
     duplicates = [d for d in find_codex_duplicates() if not args.skill or d["skill"] == args.skill]
+    same_name = [n for n in find_same_name(detected)
+                 if not args.skill or args.skill in [n["name"]] + [Path(f["path"]).name for f in n["folders"]]]
 
     if args.json_output:
-        print(format_json(results, detected, duplicates))
+        print(format_json(results, detected, duplicates, same_name))
     else:
         print(format_human(results, detected, args.verbose))
-        notices = format_notices(results, duplicates)
+        notices = format_notices(results, duplicates, same_name)
         if notices:
             print(notices)
 

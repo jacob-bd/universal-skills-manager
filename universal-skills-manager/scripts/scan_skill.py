@@ -49,7 +49,7 @@ if sys.platform == "win32" and not os.environ.get("PYTHONIOENCODING"):
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 
 MAX_FILE_SIZE = 10_000_000  # 10 MB
 MAX_FILE_COUNT = 1000
@@ -79,6 +79,7 @@ _MEDIA_MAGIC = {
     ".ttf": b"\x00\x01\x00\x00", ".otf": b"OTTO", ".woff": b"wOFF", ".woff2": b"wOF2",
     ".mp3": b"ID3", ".wav": b"RIFF",
 }
+_SYSTEM_FILE_MAGIC = {".DS_Store": b"\x00\x00\x00\x01Bud1", "Thumbs.db": b"\xd0\xcf\x11\xe0"}
 # Documents a person can open and read. Worth a warning, not a block.
 _DOCUMENT_MAGIC = {".pdf": b"%PDF", ".docx": b"PK", ".xlsx": b"PK", ".pptx": b"PK"}
 
@@ -803,8 +804,15 @@ class SkillScanner:
     def _decode(self, data, file_path, relative):
         """Decode to text, or report the file as binary and return None."""
         suffix = file_path.suffix.lower()
-        magic = _MEDIA_MAGIC.get(suffix)
+        magic = _SYSTEM_FILE_MAGIC.get(file_path.name)
         if magic and data.startswith(magic):
+            self._add("info", "binary_file", relative, 0, "Folder settings file made by the operating system", "",
+                      "The installer never copies this file.")
+            return None
+        magic = _MEDIA_MAGIC.get(suffix)
+        # An MP3 without an ID3 tag starts directly with an audio frame.
+        bare_mp3 = suffix == ".mp3" and len(data) > 1 and data[0] == 0xFF and data[1] & 0xE6 == 0xE2
+        if bare_mp3 or (magic and data.startswith(magic)):
             self._add("info", "binary_file", relative, 0, "Image, font, or audio file — contents not inspected", "",
                       "Verify this file is expected.")
             return None

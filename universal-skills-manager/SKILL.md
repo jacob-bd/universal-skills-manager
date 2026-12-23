@@ -9,7 +9,7 @@ metadata:
   primaryEnv: SKILLSMP_API_KEY
 ---
 
-<!-- Version: 1.15.0 -->
+<!-- Version: 1.15.1 -->
 
 # Universal Skills Manager
 
@@ -210,6 +210,8 @@ This skill (Universal Skills Manager) requires network access to call the Skills
 1.  Show what would be moved (changes nothing): `python3 scripts/cleanup_duplicates.py`
 2.  After the user agrees: `python3 scripts/cleanup_duplicates.py --apply`. Identical copies are moved to a backup folder, not deleted.
 3.  For skills whose two copies differ, ask the user which one to keep. If the `~/.agents/skills/` copy is the right one, add `--include {skill-name}`. If the Codex copy is the right one, copy it over first with `--source`, then run the cleanup again.
+
+**Same skill in two folders:** If the report lists this, the folder name was probably changed in a newer release and the old folder stayed behind. Tell the user which folder has the older version and offer to move it to a backup folder outside the tool's skills folder. Do not delete it without their approval.
 
 ### 3. Skill Discovery (Multi-Source)
 **Trigger:** User searches for skills (e.g., "Find a debugging skill" or "Search for React skills").
