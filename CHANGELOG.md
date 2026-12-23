@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - All files are checked, including `.txt`, `.html`, files without an extension, and `node_modules`. A single invalid byte no longer turns scanning off.
   - Catches instructions split across lines or disguised with look-alike, full-width, spaced, or base64 text.
   - Follows secrets through Python code to network calls. Catches files that are downloaded and then run, commands that run when a skill loads, hooks, and instructions to hide things from the user.
+  - Recognises indirect calls such as `getattr(os, "system")`, and polite requests to hand over passwords or set safeguards aside.
   - Far fewer false alarms, and time limits so that hostile files cannot stall it.
   - A scan that could not read everything reports `complete: false` and is never treated as clean.
 - **Critical findings block an install** until the user approves that exact content (`--accept-risk`). Warnings no longer interrupt.
