@@ -1,17 +1,17 @@
 # AGENTS.md
 
-This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
+This file provides guidance to AI coding agents when working with code in this repository.
 
 ## Project Overview
 
-This repository contains the **Universal Skills Manager** skill, which acts as a centralized skill manager for AI capabilities across multiple AI coding tools (Gemini CLI, Google Antigravity, OpenCode, Codex, Cline, Cursor, etc.).
+This repository contains the **Universal Skills Manager** skill, which acts as a centralized skill manager for AI capabilities across multiple AI coding tools (Gemini CLI, Google Antigravity, OpenCode, Claude Code, Cline, Cursor, etc.).
 
 The skill enables:
 - **Discovery**: Searching for skills from multiple sources — SkillsMP.com (curated, AI semantic search), SkillHub (community skills, no API key required), and ClawHub (versioned skills, semantic search, no API key required)
-- **Installation**: Installing skills from GitHub or ClawHub to User-level (global) or Project-level (local) scopes
+- **Installation**: Downloading, scanning, and installing skills from GitHub or ClawHub to User-level (global) or Project-level (local) scopes
 - **Synchronization**: Copying/syncing skills across different AI tools
 - **Consistency**: Maintaining version consistency across installed locations
-- **Cloud Packaging**: Creating ready-to-upload ZIP files for Codex.ai/Codex Desktop/ChatGPT with embedded API keys
+- **Cloud Packaging**: Creating ready-to-upload ZIP files for claude.ai/Claude Desktop/ChatGPT with embedded API keys
 
 ## Architecture
 
@@ -22,7 +22,7 @@ This is a **skill definition repository** containing the Universal Skills Manage
 ```
 universal-skills-manager/
 ├── README.md                       # Installation & usage documentation
-├── AGENTS.md                       # This file - technical context
+├── AGENTS.md                       # This file - same content as CLAUDE.md
 ├── SECURITY.md                     # Security policy and vulnerability reporting
 ├── specs.md                        # Technical specification for install script
 ├── docs/
@@ -32,13 +32,17 @@ universal-skills-manager/
 │   └── remediation-final-code-review.md # Code review of security hardening
 ├── tests/
 │   ├── conftest.py                 # Test fixtures (scanner, tmp_skill helpers)
-│   ├── test_scan_skill.py          # Scanner test suite (65 tests)
-│   └── test_sync_skills.py         # Sync reporter test suite (63 tests)
+│   ├── test_scan_skill.py          # Scanner tests (attacks, false positives, limits)
+│   ├── test_install_skill.py       # Installer, duplicate cleanup, and install.sh tests (offline)
+│   ├── test_sync_skills.py         # Sync reporter tests
+│   ├── test_frontmatter_extras.py  # Tool-specific frontmatter tests
+│   └── test_validate_frontmatter.py # Cloud validator tests
 └── universal-skills-manager/       # The skill folder
     ├── SKILL.md                    # Skill definition and logic
     └── scripts/
-        ├── install_skill.py        # Python helper for downloading skills from GitHub
-        ├── scan_skill.py           # Security scanner (20+ detection categories)
+        ├── install_skill.py        # Download, scan, and install (GitHub, ClawHub, local copy)
+        ├── scan_skill.py           # Security scanner
+        ├── cleanup_duplicates.py   # Moves duplicate Codex copies to a backup
         ├── sync_skills.py          # Read-only sync status reporter across AI tools
         └── validate_frontmatter.py # Cloud platform YAML frontmatter validator
 ```
@@ -56,38 +60,38 @@ The skill manages skills across these AI tools and their respective paths:
 
 | Tool | User Scope (Global) | Project Scope (Local) |
 |------|---------------------|----------------------|
-| Gemini CLI | `~/.agents/skills/` | `./.agents/skills/` |
-| OpenAI Codex | `~/.codex/skills/` | `./.codex/skills/` |
+| Gemini CLI / Codex | `~/.agents/skills/` | `./.agents/skills/` |
 | Google Antigravity | `~/.gemini/antigravity/skills/` | `./.antigravity/extensions/` |
 | Google Antigravity CLI | `~/.gemini/antigravity-cli/skills/` | `./.agents/skills/` |
 | OpenCode | `~/.config/opencode/skills/` | `./.opencode/skills/` |
 | OpenClaw | `~/.openclaw/workspace/skills/` | `./.openclaw/skills/` |
 | Alef Agent | `~/.alef-agent/workspace/skills/` | N/A (daemon, no project scope) |
+| Claude Code | `~/.claude/skills/` | `./.claude/skills/` |
 | block/goose | `~/.config/goose/skills/` | `./.goose/agents/` |
 | Roo Code | `~/.roo/skills/` | `./.roo/skills/` |
 | Cursor | `~/.cursor/skills/` | `./.cursor/skills/` |
 | Cline | `~/.cline/skills/` | `./.cline/skills/` |
 | Hermes Agent | `~/.hermes/skills/` | `./.hermes/skills/` |
 
-*Note: Gemini CLI (v0.30+) reads both `~/.agents/skills/` and `~/.gemini/skills/`, giving `.agents/` higher precedence, so we install there. OpenAI Codex reads `$CODEX_HOME/skills/` (default `~/.codex/skills/`) and does not read `~/.agents/skills/`, so it has its own target.*
+*Note: Gemini CLI (v0.30+) and OpenAI Codex both read `~/.agents/skills/`, so there is one target for both. Codex also reads `$CODEX_HOME/skills/` (default `~/.codex/skills/`), which its source calls deprecated (`codex-rs/ext/skills/src/host_roots.rs`, checked at rust-v0.150.0 and rust-v0.179.0). Do not add a separate Codex target: v1.14.2 did, and Codex then listed those skills twice. `sync_skills.py` reports such duplicates and `cleanup_duplicates.py` moves them to a backup.*
 
-### Cloud Platform Support (Codex.ai, Codex Desktop, ChatGPT)
+### Cloud Platform Support (claude.ai, Claude Desktop, ChatGPT)
 
-For Codex.ai, Codex Desktop, and ChatGPT, skills must be uploaded as ZIP files through their respective web UIs. The skill includes a "Package for Cloud Upload" capability that:
+For claude.ai, Claude Desktop, and ChatGPT, skills must be uploaded as ZIP files through their respective web UIs. The skill includes a "Package for Cloud Upload" capability that:
 1. Prompts user for their SkillsMP API key (optional — SkillHub works without one)
 2. Creates `config.json` with the embedded key
 3. Validates frontmatter against the Agent Skills spec
 4. Generates a ZIP file ready for upload
 
 **Upload paths:**
-- **Codex.ai / Codex Desktop**: Settings → Capabilities → Upload Skill
+- **claude.ai / Claude Desktop**: Settings → Capabilities → Upload Skill
 - **ChatGPT**: Profile → Skills → New skill → Upload from your computer
 
 ChatGPT Skills are in beta and available on Business, Enterprise, Edu, Teachers, and Healthcare plans. All three platforms follow the same [Agent Skills specification](https://agentskills.io/specification) for SKILL.md frontmatter.
 
 The hybrid API key discovery checks:
-1. `$SKILLSMP_API_KEY` environment variable (Codex)
-2. `config.json` in skill directory (Codex.ai/Codex Desktop/ChatGPT)
+1. `$SKILLSMP_API_KEY` environment variable (Claude Code)
+2. `config.json` in skill directory (claude.ai/Claude Desktop/ChatGPT)
 3. Source selection prompt: offer SkillsMP (with key), SkillHub (no key needed), or ClawHub (no key needed) as fallback
 
 ## Key Concepts
@@ -116,11 +120,7 @@ The skill discovers skills from three sources:
 - `skillUrl` (web page URL)
 - `stars`, `updatedAt`
 
-**Content Fetching:**
-Skills are stored in GitHub repositories. To get the actual SKILL.md content:
-1. Extract from `githubUrl`: `https://github.com/{user}/{repo}/tree/{branch}/{path}`
-2. Convert to raw URL: `https://raw.githubusercontent.com/{user}/{repo}/{branch}/{path}/SKILL.md`
-3. Fetch using curl or web_fetch
+**Content Fetching:** Pass `githubUrl` to `install_skill.py --url`.
 
 #### SkillHub API (Secondary, Community)
 
@@ -149,29 +149,27 @@ Skills are stored in GitHub repositories. To get the actual SKILL.md content:
 
 **Base URL:** `https://clawhub.ai/api/v1`
 
-**Authentication:** None required (open API). Rate limit: 120 reads/min per IP.
+**Authentication:** None required (open API). Rate limits are per IP.
 
 **API Endpoints:**
 - **Semantic Search**: `GET /api/v1/search?q={query}&limit=20` — vector/similarity search ranked by `score`
 - **Browse/List**: `GET /api/v1/skills?limit=20&sort=stars|downloads|updated|trending&cursor={cursor}` — cursor-paginated browsing
 - **Detail**: `GET /api/v1/skills/{slug}` — full skill details with owner, version, moderation status
+- Several publishers can share a slug. Without `ownerHandle={owner}` the API then answers HTTP 409.
 - **File**: `GET /api/v1/skills/{slug}/file?path=SKILL.md&version={ver}` — raw file content (`text/plain`, NOT JSON)
-- **Download**: `GET /api/v1/download?slug={slug}&version={ver}` — full skill as ZIP
+- **Download**: `GET /api/v1/download?slug={slug}&ownerHandle={owner}&version={ver}` — full skill as ZIP
 
 **Response Fields (Search):**
-- `score` (similarity), `slug`, `displayName`, `summary`, `version`, `updatedAt`
+- `score` (similarity), `slug`, `ownerHandle`, `displayName`, `summary`, `version`, `updatedAt`
 
 **Response Fields (Browse):**
 - `slug`, `displayName`, `summary`, `version`, `stats.stars`, `stats.downloads`
 
 **Content Fetching:**
-ClawHub hosts skill files directly — no GitHub URL construction needed:
-1. Fetch file content: `GET /api/v1/skills/{slug}/file?path=SKILL.md` (returns raw text)
-2. For multi-file skills: `GET /api/v1/download?slug={slug}` (returns ZIP)
-3. Run `scan_skill.py` manually (since `install_skill.py` is bypassed for ClawHub)
+`install_skill.py --url clawhub:{owner}/{slug}[@{version}]` downloads the ZIP and scans it like any other source.
 
 **Key Differences from SkillsMP/SkillHub:**
-- Skills identified by `slug` (not GitHub paths)
+- Skills identified by owner and slug (not GitHub paths)
 - Direct file hosting (no GitHub URL construction)
 - Explicit version numbers on every skill
 - Built-in semantic/vector search
@@ -179,13 +177,14 @@ ClawHub hosts skill files directly — no GitHub URL construction needed:
 
 ### Skill Installation Flow
 
-When installing a skill, the manager:
-1. Identifies the source (SkillsMP search result, SkillHub search result, ClawHub search result, or local file)
-2. Fetches skill content from GitHub (converts tree URL to raw URL) or directly from ClawHub (via `/file` endpoint)
-3. Determines target scope (User/Global vs Project/Local)
-4. Performs a "Sync Check" to detect other installed AI tools
-5. Offers to sync the skill across all detected tools
-6. Creates the skill directory structure: `.../skills/{skill-name}/SKILL.md`
+`install_skill.py` handles every source (GitHub URL, `clawhub:` reference, or `--source` for a local copy):
+1. Downloads one archive to a temporary folder. Unsafe file names are refused and links are left out.
+2. Scans it once. A critical finding, or content the scanner could not read, blocks the install (exit 5).
+3. Checks every `--dest` before writing. A folder that is not a skill is never replaced (exit 4). A different installed version needs `--force` (exit 6).
+4. Swaps the new version into place, restoring the old one on failure. The user's `config.json` and `.env` are kept.
+5. Records the source, commit, and a SHA-256 for each file in `skills.lock.json`.
+
+`--force` never skips the scan. A blocked skill can only be installed with `--accept-risk ID`, where the ID is tied to that exact content.
 
 ### Skill Discovery
 
@@ -199,13 +198,14 @@ Skills are discovered from multiple sources:
 
 Synchronization uses a two-layer architecture:
 
-**Layer 1: `sync_skills.py` (read-only diagnostic).** Detects installed AI tools, inventories skills across them, compares content using MD5 directory hashes, and outputs a status report (human-readable or JSON). It never modifies any files.
+**Layer 1: `sync_skills.py` (read-only diagnostic).** Detects installed AI tools, inventories skills across them, compares content using SHA-256 hashes, and outputs a status report (human-readable or JSON). It never modifies any files.
 
-**Layer 2: SKILL.md agent instructions (action-capable with user approval).** The AI agent reads the sync report and can perform write operations (copy, overwrite, deploy) only after presenting proposed changes and receiving explicit user confirmation.
+**Layer 2: SKILL.md agent instructions (action-capable with user approval).** The AI agent reads the sync report and copies with `install_skill.py --source` (which scans first) only after presenting proposed changes and receiving explicit user confirmation.
 
 The sync reporter:
-- Probes all 11 supported tool directories (user-level and optionally project-level)
+- Probes all supported tool directories (user-level and optionally project-level)
 - Compares directory hashes (not just modification times) for accurate drift detection
+- Reports skills changed since install (compared with `skills.lock.json`) and skills Codex would list twice
 - Reports three statuses: in sync, out of sync (identifies newest by mtime), single-tool only
 - Outputs human-readable table or JSON (`--json`) for programmatic consumption
 
@@ -214,16 +214,16 @@ The sync reporter:
 ### File Locations
 
 - **Skill definition**: `universal-skills-manager/SKILL.md` - The main skill logic and instructions
-- **Install helper**: `universal-skills-manager/scripts/install_skill.py` - Python script for downloading skills from GitHub
-- **Security scanner**: `universal-skills-manager/scripts/scan_skill.py` - Security scanner with 20+ detection categories
-- **Frontmatter validator**: `universal-skills-manager/scripts/validate_frontmatter.py` - Cloud platform YAML frontmatter validator and fixer (Codex.ai/Codex Desktop/ChatGPT)
+- **Install helper**: `universal-skills-manager/scripts/install_skill.py` - Downloads, scans, and installs skills; also copies between tools
+- **Security scanner**: `universal-skills-manager/scripts/scan_skill.py` - Security scanner
+- **Frontmatter validator**: `universal-skills-manager/scripts/validate_frontmatter.py` - Cloud platform YAML frontmatter validator and fixer (claude.ai/Claude Desktop/ChatGPT)
 - **Sync status reporter**: `universal-skills-manager/scripts/sync_skills.py` - Read-only tool that detects installed AI tools, inventories skills, and reports sync status
+- **Duplicate cleanup**: `universal-skills-manager/scripts/cleanup_duplicates.py` - Moves duplicate Codex copies to a backup folder
 - **Technical reference**: `docs/TECHNICAL.md` - API reference, script usage, security details, frontmatter spec
-- **Scanner test suite**: `tests/test_scan_skill.py` - 65 tests covering all scanner detection categories
-- **Sync test suite**: `tests/test_sync_skills.py` - 63 tests covering tool detection, inventory, comparison, output, per-file diffs, conflicts, and edge cases
+- **Tests**: `tests/` - Run offline with pytest. CI (`.github/workflows/tests.yml`) runs them on Linux and macOS, Python 3.8 to 3.14
 - **Security policy**: `SECURITY.md` - Vulnerability reporting and security architecture
 - **User documentation**: `README.md` - Installation, configuration, and usage guide
-- **Developer context**: `AGENTS.md` - This file, technical architecture and guidelines
+- **Developer context**: `AGENTS.md` - This file. Keep it identical to `CLAUDE.md` apart from the title
 
 ### Testing Changes
 
@@ -231,20 +231,15 @@ When modifying the skill:
 1. Edit `universal-skills-manager/SKILL.md`
 2. Verify environment variable `SKILLSMP_API_KEY` is set
 3. Test API calls manually using curl (examples in README)
-4. Install the modified skill locally to test: `cp -r universal-skills-manager ~/.Codex/skills/`
+4. Install the modified skill locally to test: `cp -r universal-skills-manager ~/.claude/skills/`
 5. Test discovery, installation, and sync workflows
 
-When modifying the security scanner (`scan_skill.py`):
-1. Run the test suite: `python3 -m pytest tests/test_scan_skill.py -v`
-2. All 65 tests must pass before committing
-3. Test manually against a known-good skill directory
-4. Test manually against a crafted malicious skill to verify detection
-
-When modifying the sync status reporter (`sync_skills.py`):
-1. Run the test suite: `python3 -m pytest tests/test_sync_skills.py -v`
-2. All 63 tests must pass before committing
-3. Test manually: `python3 universal-skills-manager/scripts/sync_skills.py`
-4. Verify JSON output: `python3 universal-skills-manager/scripts/sync_skills.py --json`
+When modifying any script:
+1. Run all tests: `python3 -m pytest tests -q` (or `uv run --no-project --with pytest python -m pytest tests -q`). All must pass before committing.
+2. Scripts must run on Python 3.8 (macOS ships 3.9) with no dependencies.
+3. For the scanner, add both a test that catches the new attack and one for the harmless text it could be confused with. Also scan a few real skills: false alarms train users to ignore warnings.
+4. The scanner must never report a skill as safe if it could not read all of it (`complete: false`).
+5. This skill must pass its own scan.
 
 ## Development Guidelines
 
@@ -268,7 +263,7 @@ To add a new AI tool:
 
 When the Universal Skills Manager installs a skill, it creates this structure in the target AI tool:
 ```
-~/.Codex/skills/{skill-name}/     # Or other tool's path
+~/.claude/skills/{skill-name}/     # Or other tool's path
   ├── SKILL.md (required)
   ├── Reference docs (optional)
   ├── Scripts (optional)
@@ -277,18 +272,17 @@ When the Universal Skills Manager installs a skill, it creates this structure in
 
 For example, installing "code-debugging" creates:
 ```
-~/.Codex/skills/code-debugging/SKILL.md
+~/.claude/skills/code-debugging/SKILL.md
 ```
 
 ## Important Notes
 
 - **API Key Optional**: The `SKILLSMP_API_KEY` environment variable enables SkillsMP search (curated, AI semantic). Without it, SkillHub's open catalog and ClawHub's versioned catalog are available as fallbacks. See README.md for configuration instructions.
-- **Root Directory Safety**: The install script will abort with exit code 4 if the destination appears to be a root skills directory (contains skills but no SKILL.md). This prevents accidental data loss.
-- **Update Comparison**: When updating an existing skill, the script compares files and shows a diff before overwriting, prompting for confirmation.
+- **Root Directory Safety**: The install script stops with exit code 4 if the destination is not a skill folder, for example a root skills directory. `--force` does not override this.
+- **Update Comparison**: When the installed version differs, the script lists the changes and stops with exit code 6 until `--force` is given.
 - **No overwriting without confirmation**: Always ask before overwriting existing skills unless "--force" is explicitly used
 - **Structure integrity**: Never dump loose files into the root skills directory; always create a dedicated folder per skill
 - **Cross-platform compatibility**: Some tools (OpenCode, Antigravity) may require additional manifest files generated from SKILL.md frontmatter
-- **GitHub content fetching**: Skills from SkillsMP/SkillHub are fetched from GitHub using raw URLs converted from tree URLs. ClawHub skills are fetched directly via ClawHub's `/file` endpoint.
-- **ClawHub install bypass**: ClawHub installs bypass `install_skill.py` (which expects GitHub URLs). Instead, content is fetched via ClawHub's API, saved to a temp directory, scanned with `scan_skill.py` manually, and then copied to the destination.
-- **Cloud platform packaging**: Codex.ai, Codex Desktop, and ChatGPT all require ZIP file uploads. All three follow the same [Agent Skills specification](https://agentskills.io/specification) for SKILL.md frontmatter. The `validate_frontmatter.py` script validates compatibility for all three platforms. ChatGPT Skills are in beta (Business/Enterprise/Edu/Teachers/Healthcare plans).
+- **GitHub content fetching**: Skills from SkillsMP/SkillHub are downloaded as one repository archive. ClawHub skills are downloaded as a ZIP.
+- **Cloud platform packaging**: claude.ai, Claude Desktop, and ChatGPT all require ZIP file uploads. All three follow the same [Agent Skills specification](https://agentskills.io/specification) for SKILL.md frontmatter. The `validate_frontmatter.py` script validates compatibility for all three platforms. ChatGPT Skills are in beta (Business/Enterprise/Edu/Teachers/Healthcare plans).
 - **Sync safety**: The `sync_skills.py` script is strictly read-only (it never modifies files). All sync write operations (copy, overwrite, deploy) are performed by the agent and require explicit user approval. No sync action is ever taken autonomously.

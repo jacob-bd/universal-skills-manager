@@ -17,7 +17,7 @@
 
 ---
 
-**v1.14.1** · Three-source skill discovery · 12 supported AI tools · Cross-tool sync status reporter · ChatGPT cloud upload · Hardened security scanning
+**v1.15.0** · Three-source skill discovery · 12 supported AI tools · Cross-tool sync status reporter · ChatGPT cloud upload · Hardened security scanning
 
 A centralized skill manager for AI coding assistants. Discovers, installs, and synchronizes skills from multiple sources — [SkillsMP.com](https://skillsmp.com) (curated, AI semantic search), [SkillHub](https://skills.palebluedot.live) (community skills, no API key required), and [ClawHub](https://clawhub.ai) (versioned skills, semantic search, no API key required) — across multiple AI tools including Claude Code, OpenAI Codex, Gemini CLI, and more.
 
@@ -56,12 +56,12 @@ This video covers:
 ## Features
 
 - 🔍 **Multi-Source Search**: Find skills from SkillsMP (curated, AI semantic search), SkillHub (community catalog), and ClawHub (versioned skills, semantic search) — no API key needed for SkillHub or ClawHub
-- 📦 **One-Click Install**: Download and validate skills with atomic installation (temp → validate → install)
-- 🛡️ **Security Scanning**: 30+ detection categories across 3 severity levels at install time ([details](docs/TECHNICAL.md#security-scanning))
+- 📦 **One-Step Install**: Downloads, scans, and installs to all your tools together. A failed update restores the previous version
+- 🛡️ **Security Scanning**: Every skill is scanned before it is installed or synced. Dangerous ones are blocked with an explanation, and only you can approve an exception ([details](docs/SECURITY_SCANNING.md))
+- 🔎 **Change Detection**: Notices when an installed skill's files have changed since you installed it
 - 🔄 **Cross-Tool Sync**: Detect out-of-sync skills across tools, see which copy is newest, and sync with explicit approval — powered by `sync_skills.py` (read-only status reporter) plus agent-driven copy operations
 - 📊 **Skill Matrix Report**: See which skills are installed on which tools at a glance
 - ⚡ **One-Liner Installer**: `curl | sh` auto-detects your tools and installs everywhere, with `--tools` flag for targeting specific tools
-- ✅ **Multi-File Validation**: Validates `.py`, `.sh`, `.json`, `.yaml` files during install
 - 🌍 **Global Installation**: User-level skills available across all projects
 - ☁️ **Cloud Upload Packaging**: Create ready-to-upload ZIP files for claude.ai/Claude Desktop/ChatGPT
 
@@ -86,7 +86,7 @@ sh /tmp/install.sh --tools claude,gemini
 curl -fsSL https://raw.githubusercontent.com/jacob-bd/universal-skills-manager/main/install.sh | sh -s -- --tools codex
 ```
 
-**Supported `--tools` values:** `claude`, `gemini`, `antigravity`, `antigravity-cli`, `opencode`, `openclaw`, `alef-agent`, `codex`, `goose`, `roo`, `cursor`, `cline`, `hermes` (`gemini` uses `~/.agents/skills/`; `codex` uses `~/.codex/skills/`)
+**Supported `--tools` values:** `claude`, `gemini`, `antigravity`, `antigravity-cli`, `opencode`, `openclaw`, `alef-agent`, `codex`, `goose`, `roo`, `cursor`, `cline`, `hermes` (`gemini` and `codex` share `~/.agents/skills/`)
 
 > **Note:** The installer automatically installs to **all** detected AI tools without prompting for confirmation. If you only want to install to specific tools, use the `--tools` flag to target them explicitly.
 
@@ -118,7 +118,7 @@ Once installed, just ask your AI assistant:
 1. **Discovery**: The AI queries multiple sources (SkillsMP, SkillHub, ClawHub) using keyword or semantic search
 2. **Selection**: You choose which skill to install from the results
 3. **Fetching**: The AI fetches the skill content from GitHub or directly from ClawHub
-4. **Installation**: Creates the proper directory structure and runs security scanning
+4. **Installation**: Scans the skill, then installs it. If something dangerous is found, nothing is installed and you are told why
 5. **Synchronization**: Runs `sync_skills.py` to detect tools and compare skill versions, then copies to other locations with your approval
 
 ## Supported Tools
@@ -127,8 +127,7 @@ Once installed, just ask your AI assistant:
 |---------|-------------|------------|
 | **Claude Code** | `~/.claude/skills/` | `./.claude/skills/` |
 | **Cursor** | `~/.cursor/skills/` | `./.cursor/skills/` |
-| **Gemini CLI** | `~/.agents/skills/` | `./.agents/skills/` |
-| **OpenAI Codex** | `~/.codex/skills/` | `./.codex/skills/` |
+| **Gemini CLI** and **OpenAI Codex** | `~/.agents/skills/` | `./.agents/skills/` |
 | **Google Antigravity** | `~/.gemini/antigravity/skills/` | `./.antigravity/extensions/` |
 | **Google Antigravity CLI** | `~/.gemini/antigravity-cli/skills/` | `./.agents/skills/` |
 | **OpenCode** | `~/.config/opencode/skills/` | `./.opencode/skills/` |
@@ -138,6 +137,8 @@ Once installed, just ask your AI assistant:
 | **Roo Code** | `~/.roo/skills/` | `./.roo/skills/` |
 | **Cline** | `~/.cline/skills/` | `./.cline/skills/` |
 | **Hermes Agent** | `~/.hermes/skills/` | `./.hermes/skills/` |
+
+> **Seeing skills twice in Codex?** Version 1.14.2 installed Codex skills to `~/.codex/skills/`, but Codex also reads `~/.agents/skills/`. Ask your assistant to "clean up duplicate Codex skills". Identical copies are moved to a backup folder, not deleted.
 
 ## Cloud Platforms (claude.ai, Claude Desktop, ChatGPT)
 
@@ -190,14 +191,14 @@ universal-skills-manager/
 │   └── remediation-final-code-review.md # Code review of security hardening
 ├── tests/
 │   ├── conftest.py                  # Test fixtures
-│   ├── test_scan_skill.py           # Scanner test suite (65 tests)
-│   └── test_sync_skills.py          # Sync reporter test suite (63 tests)
+│   └── test_*.py                    # Tests for every script, run automatically on GitHub
 └── universal-skills-manager/        # The skill itself
     ├── SKILL.md                     # Skill definition and logic
     ├── config.json                  # API key config template
     └── scripts/
-        ├── install_skill.py         # Helper script for downloading skills
-        ├── scan_skill.py            # Security scanner (30+ detection categories)
+        ├── install_skill.py         # Downloads, scans, and installs skills
+        ├── scan_skill.py            # Security scanner
+        ├── cleanup_duplicates.py    # Moves duplicate Codex copies to a backup
         ├── sync_skills.py           # Read-only sync status reporter across AI tools
         └── validate_frontmatter.py  # Cloud platform YAML frontmatter validator
 ```
@@ -224,4 +225,4 @@ MIT License - See repository for details
 
 Special thanks to [@ben-alkov](https://github.com/ben-alkov) for the comprehensive security analysis and hardening of `scan_skill.py` (PR #2).
 
-Starting in **v1.14.0**, security scanning capabilities were significantly expanded based on the threat taxonomy and research from [NVIDIA/SkillSpector](https://github.com/NVIDIA/SkillSpector).
+Starting in **v1.14.0**, security scanning capabilities are informed by the threat taxonomy and research in [NVIDIA/SkillSpector](https://github.com/NVIDIA/SkillSpector). The scanner is our own code and needs nothing else installed.

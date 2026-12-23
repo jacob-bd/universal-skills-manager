@@ -30,6 +30,8 @@ Exit codes:
     2 - Error (file not found, parse error, etc.)
 """
 
+from __future__ import annotations
+
 import io
 import re
 import sys
@@ -44,7 +46,7 @@ if sys.platform == "win32" and not os.environ.get("PYTHONIOENCODING"):
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 # =============================================================================
 # Agent Skills Specification Constants
@@ -249,8 +251,13 @@ def _parse_nested_yaml(lines: list, base_indent: int) -> dict:
 def _parse_yaml_value(s: str):
     """Parse a YAML scalar value."""
     # Remove quotes
-    if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
-        return s[1:-1]
+    if len(s) >= 2 and s[0] == s[-1] == '"':
+        try:
+            return json.loads(s)  # same escapes as a YAML double-quoted string
+        except ValueError:
+            return s[1:-1]
+    if len(s) >= 2 and s[0] == s[-1] == "'":
+        return s[1:-1].replace("''", "'")
 
     # Flow-style list
     if s.startswith("[") and s.endswith("]"):
@@ -552,8 +559,9 @@ def _yaml_quote(value) -> str:
         "true", "false", "yes", "no", "null", "on", "off"
     )
 
-    if needs_quoting or len(value) > 80:
-        escaped = value.replace('"', '\\"')
+    # Text like 1.0 or true would otherwise be read back as a number or boolean.
+    if needs_quoting or len(value) > 80 or not isinstance(_parse_yaml_value(value), str):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
         return f'"{escaped}"'
 
     return value
@@ -586,11 +594,11 @@ def fix_zip(zip_path: str, archive_path: str, fixed_content: str) -> None:
     try:
         with zipfile.ZipFile(zip_path, "r") as zin:
             with zipfile.ZipFile(temp_path, "w", zipfile.ZIP_DEFLATED) as zout:
-                for item in zin.namelist():
-                    if item == archive_path:
+                for item in zin.infolist():  # ZipInfo keeps file permissions
+                    if item.filename == archive_path:
                         zout.writestr(item, fixed_content.encode("utf-8"))
                     else:
-                        zout.writestr(item, zin.read(item))
+                        zout.writestr(item, zin.read(item.filename))
         shutil.move(temp_path, zip_path)
     except Exception:
         if os.path.exists(temp_path):

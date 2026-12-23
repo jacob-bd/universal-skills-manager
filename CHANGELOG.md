@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-22
+
+### Fixed
+- **Codex skills go back to `~/.agents/skills/`, reversing 1.14.2.** Codex reads that folder as well as the older `~/.codex/skills/`, which its source calls deprecated. Installing to both made Codex list skills twice. `install.sh` removes its own old copy, and `sync_skills.py` reports other duplicates.
+- **A blocked install now says so.** The installer returned success even when a scan stopped it.
+- **`--force` no longer skips safety.** It used to install skills with critical findings and could replace a whole skills folder.
+- Updates keep the user's `config.json` and `.env`, and restore the previous version if they fail.
+- GitHub branch names containing `/` work. Deeply nested files are no longer silently left out.
+- GitHub tokens are no longer sent to other hosts on redirect.
+- ClawHub skills whose name is shared by several publishers can be installed (`clawhub:owner/slug`).
+- `validate_frontmatter.py` runs on Python 3.8 and 3.9, and `--fix` no longer breaks values containing quotes.
+- `install.sh` no longer shows "Unreleased" as the version.
+
+### Changed
+- **Scanner rewritten (2.0.0), still with no dependencies.**
+  - All files are checked, including `.txt`, `.html`, files without an extension, and `node_modules`. A single invalid byte no longer turns scanning off.
+  - Catches instructions split across lines or disguised with look-alike, full-width, spaced, or base64 text.
+  - Follows secrets through Python code to network calls. Catches files that are downloaded and then run, commands that run when a skill loads, hooks, and instructions to hide things from the user.
+  - Far fewer false alarms, and time limits so that hostile files cannot stall it.
+  - A scan that could not read everything reports `complete: false` and is never treated as clean.
+- **Critical findings block an install** until the user approves that exact content (`--accept-risk`). Warnings no longer interrupt.
+- ClawHub installs and copies between tools go through `install_skill.py`, so they are scanned too.
+- One download and one scan serve several tools (repeat `--dest`).
+- `sync_skills.py` uses SHA-256 and ignores fields that only Alef Agent needs.
+
+### Added
+- `skills.lock.json` records the commit and file hashes. `sync_skills.py` notices skills that changed after installation.
+- `cleanup_duplicates.py` moves duplicate Codex copies to a backup folder.
+- Tests for the installer, `install.sh`, the validator, and known evasion tricks. They run on GitHub for Linux and macOS, Python 3.8 to 3.14.
+
 ## [1.14.2] - 2026-11-14
 
 ### Fixed

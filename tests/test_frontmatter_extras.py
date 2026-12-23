@@ -4,7 +4,7 @@ import pytest
 import sys
 
 # Add scripts directory to path to import from install_skill
-sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
+sys.path.insert(0, str(Path(__file__).parent.parent / "universal-skills-manager" / "scripts"))
 from install_skill import _inject_frontmatter_extras, _get_frontmatter_extras_for_dest
 
 def test_inject_frontmatter_extras(tmp_path):

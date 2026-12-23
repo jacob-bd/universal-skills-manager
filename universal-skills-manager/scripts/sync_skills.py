@@ -16,11 +16,14 @@ Usage:
     python3 sync_skills.py --json
 """
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import io
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,30 +33,26 @@ if sys.platform == "win32" and not os.environ.get("PYTHONIOENCODING"):
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
     sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
-VERSION = "1.3.2"
+VERSION = "2.0.0"
 
 # ============================================================================
 # Tool Registry
 #
 # Gemini CLI (v0.30+) reads both ~/.agents/skills/ and ~/.gemini/skills/, with
 # .agents/ taking precedence.
-# OpenAI Codex reads $CODEX_HOME/skills (default ~/.codex/skills) — NOT
-# ~/.agents/skills. Registering them separately keeps the two tools from
-# sharing a path Codex never reads.
+# OpenAI Codex reads BOTH ~/.agents/skills and $CODEX_HOME/skills (default
+# ~/.codex/skills). Its source calls the second one deprecated:
+#   github.com/openai/codex  codex-rs/ext/skills/src/host_roots.rs
+# So one entry at ~/.agents/skills serves both tools, and a skill that is also
+# in ~/.codex/skills is a duplicate. See find_codex_duplicates().
 # ============================================================================
 
 TOOLS = [
     {
         "id": "gemini-cli",
-        "name": "Gemini CLI",
+        "name": "Gemini CLI / Codex",
         "user_path": "~/.agents/skills",
         "project_path": ".agents/skills",
-    },
-    {
-        "id": "codex",
-        "name": "OpenAI Codex",
-        "user_path": "~/.codex/skills",
-        "project_path": ".codex/skills",
     },
     {
         "id": "antigravity",
@@ -131,10 +130,10 @@ TOOLS = [
 # ============================================================================
 
 def file_hash(file_path: Path) -> str:
-    """Calculate MD5 hash of a file for comparison."""
-    hasher = hashlib.md5()
+    """Calculate SHA-256 hash of a file for comparison."""
+    hasher = hashlib.sha256()
     with open(file_path, 'rb') as f:
-        for chunk in iter(lambda: f.read(8192), b''):
+        for chunk in iter(lambda: f.read(65536), b''):
             hasher.update(chunk)
     return hasher.hexdigest()
 
@@ -148,6 +147,8 @@ def file_hash(file_path: Path) -> str:
 # locations, reported as "CONFLICT: 3 distinct versions".
 IGNORED_NAMES = {'.DS_Store', 'Thumbs.db', '.gitignore', '.gitattributes'}
 IGNORED_DIRS = {'.git', '__pycache__', '.pytest_cache', 'node_modules', '.claude'}
+# Local settings that belong to the user. Changing them is not tampering.
+USER_CONFIG_NAMES = {'config.json', '.env'}
 
 
 def is_payload_file(rel_path: Path) -> bool:
@@ -159,7 +160,7 @@ def is_payload_file(rel_path: Path) -> bool:
 
 def directory_file_hashes(directory: Path) -> dict[str, str]:
     """
-    Return a map of {relative_path: md5_hash} for all files in directory.
+    Return a map of {relative_path: sha256_hash} for all files in directory.
 
     Symlinks, unreadable files, and non-payload files (see IGNORED_*) are skipped.
     """
@@ -170,10 +171,64 @@ def directory_file_hashes(directory: Path) -> dict[str, str]:
             if not is_payload_file(rel_path):
                 continue
             try:
-                result[str(rel_path)] = file_hash(file_path)
+                result[rel_path.as_posix()] = file_hash(file_path)
             except OSError:
                 continue
     return result
+
+
+def _hash_without_tool_fields(skill_md: Path) -> Optional[str]:
+    """
+    Hash SKILL.md as it was before the installer added tool-specific fields.
+
+    Some tools need extra frontmatter (see frontmatter_extras). Without this,
+    their copies would be reported as out of sync forever.
+    """
+    try:
+        text = skill_md.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    end = text.find("\n---", 3)
+    if not text.startswith("---") or end == -1:
+        return None
+    head = text[:end]
+    for tool in TOOLS:
+        for key, value in tool.get("frontmatter_extras", {}).items():
+            head = re.sub(rf"\n{re.escape(key)}: *{re.escape(value)}(?=\n|$)", "", head)
+    return hashlib.sha256((head + text[end:]).encode("utf-8")).hexdigest()
+
+
+def check_integrity(skill_dir: Path, file_hashes: dict[str, str], manifest: dict) -> str:
+    """
+    Compare a skill with what the installer recorded in skills.lock.json.
+
+    Returns "ok", "modified", or "untracked" (not installed by this tool, or
+    installed before per-file hashes were recorded).
+    """
+    entry = manifest.get(skill_dir.name)
+    recorded = entry.get("files") if isinstance(entry, dict) else None
+    if not isinstance(recorded, dict):
+        return "untracked"
+
+    def relevant(files):
+        return {k: v for k, v in files.items() if k not in USER_CONFIG_NAMES and is_payload_file(Path(k))}
+
+    return "ok" if relevant(recorded) == relevant(file_hashes) else "modified"
+
+
+def read_manifest_skills(skills_dir: Path) -> dict:
+    """Return the skills recorded in skills.lock.json, or {} if unavailable."""
+    try:
+        skills = json.loads((skills_dir / "skills.lock.json").read_text(encoding="utf-8"))["skills"]
+        return skills if isinstance(skills, dict) else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def combine_hashes(file_hashes: dict[str, str]) -> str:
+    """Hash a map of file hashes into one value."""
+    entries = [f"{rel}:{fh}" for rel, fh in sorted(file_hashes.items())]
+    return hashlib.sha256('\n'.join(entries).encode()).hexdigest()
 
 
 def directory_hash(directory: Path) -> str:
@@ -184,10 +239,7 @@ def directory_hash(directory: Path) -> str:
     so that identical directory trees always produce the same result.
     Unreadable files are silently skipped.
     """
-    file_hashes = directory_file_hashes(directory)
-    entries = [f"{rel}:{fh}" for rel, fh in sorted(file_hashes.items())]
-    combined = hashlib.md5('\n'.join(entries).encode()).hexdigest()
-    return combined
+    return combine_hashes(directory_file_hashes(directory))
 
 
 # ============================================================================
@@ -239,7 +291,7 @@ def resolve_tool_path(raw_path: str, home: Optional[Path] = None) -> Path:
     real filesystem.
     """
     if home is not None:
-        return home / raw_path.removeprefix("~/")
+        return home / (raw_path[2:] if raw_path.startswith("~/") else raw_path)
     return Path(raw_path).expanduser()
 
 
@@ -317,6 +369,7 @@ def inventory_tool(tool_entry: dict) -> dict[str, dict]:
     if not skills_dir.is_dir():
         return skills
 
+    manifest = read_manifest_skills(skills_dir)
     for child in sorted(skills_dir.iterdir()):
         if not child.is_dir() or child.is_symlink():
             continue
@@ -332,10 +385,13 @@ def inventory_tool(tool_entry: dict) -> dict[str, dict]:
             if mtime else None
         )
         file_hashes = directory_file_hashes(child)
+        integrity = check_integrity(child, file_hashes, manifest)
+        file_hashes["SKILL.md"] = _hash_without_tool_fields(skill_md) or file_hashes.get("SKILL.md", "")
 
         skills[skill_name] = {
             "path": str(child),
-            "hash": directory_hash(child),
+            "hash": combine_hashes(file_hashes),
+            "integrity": integrity,
             "file_hashes": file_hashes,
             "file_count": len(file_hashes),
             "mtime": mtime,
@@ -429,6 +485,7 @@ def compare_inventory(inventory: dict) -> list[dict]:
                 "mtime": info["mtime"],
                 "mtime_iso": info["mtime_iso"],
                 "version": info["version"],
+                "integrity": info.get("integrity", "untracked"),
                 "is_newest": False,
             })
 
@@ -470,6 +527,40 @@ def compare_inventory(inventory: dict) -> list[dict]:
             "file_diff": file_diff,
         })
     return results
+
+
+# ============================================================================
+# Codex duplicates
+# ============================================================================
+
+def codex_skills_dir(home: Optional[Path] = None) -> Path:
+    """The deprecated Codex skills folder ($CODEX_HOME/skills)."""
+    codex_home = os.environ.get("CODEX_HOME") if home is None else None
+    return (Path(codex_home).expanduser() if codex_home else (home or Path.home()) / ".codex") / "skills"
+
+
+def find_codex_duplicates(home: Optional[Path] = None) -> list[dict]:
+    """
+    Find skills that Codex sees twice: in ~/.codex/skills and ~/.agents/skills.
+
+    Skills that exist only in ~/.codex/skills still work and are not listed.
+    """
+    old_dir, new_dir = codex_skills_dir(home), (home or Path.home()) / ".agents" / "skills"
+    if not old_dir.is_dir() or not new_dir.is_dir() or old_dir.resolve() == new_dir.resolve():
+        return []
+    duplicates = []
+    for old in sorted(old_dir.iterdir()):
+        new = new_dir / old.name
+        if old.name.startswith(".") or not (old / "SKILL.md").is_file() or not (new / "SKILL.md").is_file():
+            continue
+        if old.resolve() == new.resolve():
+            continue
+        diff = compare_file_hashes(directory_file_hashes(new), directory_file_hashes(old))
+        duplicates.append({
+            "skill": old.name, "path": str(old), "kept_path": str(new),
+            "identical": not any(diff.values()), "file_diff": diff,
+        })
+    return duplicates
 
 
 # ============================================================================
@@ -584,7 +675,23 @@ def format_human(results: list[dict], detected_tools: list[dict], verbose: bool)
     return '\n'.join(lines)
 
 
-def format_json(results: list[dict], detected_tools: list[dict]) -> str:
+def format_notices(results: list[dict], duplicates: list[dict]) -> str:
+    """Extra lines shown only when something needs attention."""
+    lines = []
+    modified = [loc["path"] for r in results for loc in r["locations"] if loc.get("integrity") == "modified"]
+    if modified:
+        lines.append(f"\nChanged since they were installed ({len(modified)}):")
+        lines += [f"    {path}" for path in modified]
+        lines.append("  Fine if you edited them. If not, scan them before use.")
+    if duplicates:
+        same = sum(1 for d in duplicates if d["identical"])
+        lines.append(f"\nCodex sees {len(duplicates)} skill(s) twice: in ~/.agents/skills and its older folder "
+                     f"({same} identical, {len(duplicates) - same} different).")
+        lines.append("  Run cleanup_duplicates.py to review and tidy them up.")
+    return '\n'.join(lines)
+
+
+def format_json(results: list[dict], detected_tools: list[dict], duplicates: Optional[list[dict]] = None) -> str:
     """Format results as machine-readable JSON."""
     tool_list = [
         {
@@ -610,6 +717,7 @@ def format_json(results: list[dict], detected_tools: list[dict]) -> str:
                 "file_count": loc.get("file_count", 0),
                 "mtime_iso": loc["mtime_iso"],
                 "version": loc["version"],
+                "integrity": loc.get("integrity", "untracked"),
                 "is_newest": loc["is_newest"],
             })
         skill_entry = {
@@ -626,6 +734,7 @@ def format_json(results: list[dict], detected_tools: list[dict]) -> str:
         "version": VERSION,
         "detected_tools": tool_list,
         "skills": clean_results,
+        "codex_duplicates": duplicates or [],
         "summary": {
             "total": len(clean_results),
             "in_sync": sum(1 for r in clean_results if r["status"] == "in_sync"),
@@ -698,10 +807,15 @@ def main() -> None:
 
     results = compare_inventory(inventory)
 
+    duplicates = [d for d in find_codex_duplicates() if not args.skill or d["skill"] == args.skill]
+
     if args.json_output:
-        print(format_json(results, detected))
+        print(format_json(results, detected, duplicates))
     else:
         print(format_human(results, detected, args.verbose))
+        notices = format_notices(results, duplicates)
+        if notices:
+            print(notices)
 
     has_drift = any(r["status"] in ("out_of_sync", "conflict") for r in results)
     if has_drift:
